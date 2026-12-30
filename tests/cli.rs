@@ -59,7 +59,10 @@ fn stats_columns_read_a_file() {
 
     assert_eq!(code, 0, "stderr: {stderr}");
     assert!(stdout.contains("14"), "bytes column missing: {stdout}");
-    assert!(stdout.contains(&checksum(input)), "checksum missing: {stdout}");
+    assert!(
+        stdout.contains(&checksum(input)),
+        "checksum missing: {stdout}"
+    );
 }
 
 #[test]
@@ -91,5 +94,8 @@ fn help_exits_zero_everywhere() {
 fn version_prints_the_package_version() {
     let (code, stdout, stderr) = run(&["version"], b"");
     assert_eq!(code, 0, "stderr: {stderr}");
-    assert_eq!(stdout.trim(), format!("compile {}", env!("CARGO_PKG_VERSION")));
+    assert_eq!(
+        stdout.trim(),
+        format!("compile {}", env!("CARGO_PKG_VERSION"))
+    );
 }

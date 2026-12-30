@@ -106,7 +106,12 @@ pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             EXIT_OK
         }
         Ok(Command::Version) => {
-            let _ = writeln!(out, "{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+            let _ = writeln!(
+                out,
+                "{} {}",
+                env!("CARGO_PKG_NAME"),
+                env!("CARGO_PKG_VERSION")
+            );
             EXIT_OK
         }
         Ok(Command::Stats(options)) => match run_stats(&options) {
@@ -156,8 +161,7 @@ fn run_stats(options: &StatsArgs) -> Result<Stats, RunError> {
     if options.files.is_empty() {
         let stdin = io::stdin();
         let mut lock = stdin.lock();
-        count_reader(&mut lock, &mut acc, &mut buf)
-            .map_err(|source| RunError::io("-", source))?;
+        count_reader(&mut lock, &mut acc, &mut buf).map_err(|source| RunError::io("-", source))?;
     } else {
         for path in &options.files {
             let display = path.display().to_string();
@@ -167,8 +171,7 @@ fn run_stats(options: &StatsArgs) -> Result<Stats, RunError> {
                 count_reader(&mut lock, &mut acc, &mut buf)
                     .map_err(|source| RunError::io("-", source))?;
             } else {
-                let mut file = File::open(path)
-                    .map_err(|source| RunError::io(&display, source))?;
+                let mut file = File::open(path).map_err(|source| RunError::io(&display, source))?;
                 count_reader(&mut file, &mut acc, &mut buf)
                     .map_err(|source| RunError::io(&display, source))?;
             }
@@ -186,7 +189,11 @@ fn print_stats(stats: &Stats, json: bool, out: &mut dyn Write) -> io::Result<()>
             stats.bytes, stats.lines, stats.words, stats.checksum
         )
     } else {
-        writeln!(out, "{:>10} {:>10} {:>10}  checksum", "lines", "words", "bytes")?;
+        writeln!(
+            out,
+            "{:>10} {:>10} {:>10}  checksum",
+            "lines", "words", "bytes"
+        )?;
         writeln!(
             out,
             "{:>10} {:>10} {:>10}  {:016x}",

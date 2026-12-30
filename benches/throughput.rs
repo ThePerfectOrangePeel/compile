@@ -49,8 +49,9 @@ fn report(label: &str, bytes: usize, secs: f64) {
 
 /// Deterministic, line-structured sample data (outside the timed region).
 fn sample_text(bytes: usize) -> Vec<u8> {
-    const WORDS: [&[u8]; 8] =
-        [b"the", b"quick", b"brown", b"fox", b"jumps", b"over", b"lazy", b"dog"];
+    const WORDS: [&[u8]; 8] = [
+        b"the", b"quick", b"brown", b"fox", b"jumps", b"over", b"lazy", b"dog",
+    ];
     let mut out = Vec::with_capacity(bytes + 32);
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
     while out.len() < bytes {

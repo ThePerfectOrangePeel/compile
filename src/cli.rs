@@ -57,7 +57,9 @@ pub fn parse(args: &[OsString]) -> Result<Command, ParseError> {
         return Ok(Command::Help);
     };
     let Some(first_str) = first.to_str() else {
-        return Err(ParseError::UnknownCommand(first.to_string_lossy().into_owned()));
+        return Err(ParseError::UnknownCommand(
+            first.to_string_lossy().into_owned(),
+        ));
     };
     match first_str {
         "stats" => parse_stats(&args[1..]),
@@ -121,14 +123,20 @@ mod tests {
     #[test]
     fn stats_collects_files_and_flags() {
         let options = parse_stats_options(&["stats", "--json", "a.txt", "b.txt"]);
-        assert_eq!(options.files, vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")]);
+        assert_eq!(
+            options.files,
+            vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")]
+        );
         assert!(options.json);
     }
 
     #[test]
     fn double_dash_makes_the_rest_operands() {
         let options = parse_stats_options(&["stats", "--", "--json", "-"]);
-        assert_eq!(options.files, vec![PathBuf::from("--json"), PathBuf::from("-")]);
+        assert_eq!(
+            options.files,
+            vec![PathBuf::from("--json"), PathBuf::from("-")]
+        );
         assert!(!options.json);
     }
 

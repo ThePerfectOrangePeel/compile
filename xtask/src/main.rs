@@ -56,11 +56,23 @@ fn check() -> ExitCode {
         ("format", &["fmt", "--all", "--", "--check"], &[]),
         (
             "clippy",
-            &["clippy", "--workspace", "--all-targets", "--all-features", "--", "-D", "warnings"],
+            &[
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--all-features",
+                "--",
+                "-D",
+                "warnings",
+            ],
             &[],
         ),
         ("test", &["test", "--workspace", "--all-targets"], &[]),
-        ("doc", &["doc", "--workspace", "--no-deps", "--all-features"], DOC_ENV),
+        (
+            "doc",
+            &["doc", "--workspace", "--no-deps", "--all-features"],
+            DOC_ENV,
+        ),
     ];
 
     for (name, args, envs) in steps {
@@ -114,11 +126,18 @@ fn size(args: &[String]) -> ExitCode {
     let exe = format!("compile{}", std::env::consts::EXE_SUFFIX);
     let binary = target_dir().join("release").join(exe);
     let Ok(metadata) = std::fs::metadata(&binary) else {
-        eprintln!("xtask: {} not found — run `cargo build --release` first", binary.display());
+        eprintln!(
+            "xtask: {} not found — run `cargo build --release` first",
+            binary.display()
+        );
         return ExitCode::FAILURE;
     };
     let size_kib = metadata.len().div_ceil(1024);
-    println!("binary: {} ({} bytes, {size_kib} KiB)", binary.display(), metadata.len());
+    println!(
+        "binary: {} ({} bytes, {size_kib} KiB)",
+        binary.display(),
+        metadata.len()
+    );
     if size_kib > budget_kib {
         eprintln!("xtask: size {size_kib} KiB exceeds the {budget_kib} KiB budget");
         return ExitCode::FAILURE;
