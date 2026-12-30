@@ -49,7 +49,7 @@ impl FastHasher {
     pub const fn new() -> Self {
         Self {
             state: SEED,
-            sum: SUM_SEED,
+            sum: 0,
             segment: 0,
             segment_bytes: 0,
             buf: [0; 8],
@@ -65,7 +65,7 @@ impl FastHasher {
         debug_assert!(byte_offset % CHECKSUM_SEGMENT_SIZE as u64 == 0);
         Self {
             state: SEED,
-            sum: SUM_SEED,
+            sum: 0,
             segment: byte_offset / CHECKSUM_SEGMENT_SIZE as u64,
             segment_bytes: 0,
             buf: [0; 8],
@@ -168,7 +168,7 @@ impl FastHasher {
             }
             sum = sum.wrapping_add(avalanche(state ^ self.segment.wrapping_mul(GOLDEN)));
         }
-        avalanche(sum)
+        avalanche(sum.wrapping_add(SUM_SEED))
     }
 }
 
