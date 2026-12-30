@@ -8,7 +8,7 @@
 //! byte-by-byte reference in the tests: split the input into any chunks you
 //! like and the totals do not change.
 
-use crate::hash::FastHasher;
+use crate::hash::{CHECKSUM_SEGMENT_SIZE, FastHasher};
 
 /// Bytes processed per SWAR block.
 const BLOCK_SIZE: usize = 64;
@@ -100,6 +100,7 @@ pub struct Accumulator {
     lines: u64,
     words: u64,
     in_word: bool,
+    first_non_ws: bool,
     hasher: FastHasher,
 }
 
@@ -111,7 +112,29 @@ impl Accumulator {
             lines: 0,
             words: 0,
             in_word: false,
+            first_non_ws: false,
             hasher: FastHasher::new(),
+        }
+    }
+
+    /// Create an accumulator for a stream that starts at `byte_offset` in the
+    /// data absorbed elsewhere.
+    ///
+    /// `byte_offset` must be a multiple of [`CHECKSUM_SEGMENT_SIZE`]; it
+    /// selects the checksum segment the stream starts in, which is what makes
+    /// partial accumulators mergeable via [`Accumulator::merge`].
+    pub fn new_at(byte_offset: u64) -> Self {
+        assert!(
+            byte_offset % CHECKSUM_SEGMENT_SIZE as u64 == 0,
+            "byte_offset must be a multiple of the checksum segment size"
+        );
+        Self {
+            bytes: 0,
+            lines: 0,
+            words: 0,
+            in_word: false,
+            first_non_ws: false,
+            hasher: FastHasher::new_at(byte_offset),
         }
     }
 
@@ -121,6 +144,11 @@ impl Accumulator {
     /// the same totals regardless of how it is split. Scanning and hashing
     /// share one pass: every 8-byte word is loaded once and fed to both.
     pub fn update(&mut self, chunk: &[u8]) {
+        if self.bytes == 0 {
+            if let Some(&first) = chunk.first() {
+                self.first_non_ws = !WHITESPACE[usize::from(first)];
+            }
+        }
         self.bytes += chunk.len() as u64;
 
         let mut lines = 0u64;
@@ -184,6 +212,36 @@ impl Accumulator {
         self.lines += lines;
         self.words += words;
         self.in_word = in_word;
+    }
+
+    /// Merge `other` into `self`, treating `other`'s bytes as continuing
+    /// directly after the bytes already absorbed by `self`.
+    ///
+    /// `self` must end on a checksum segment boundary (its byte count is a
+    /// multiple of [`CHECKSUM_SEGMENT_SIZE`]) and `other` must have been
+    /// created with [`Accumulator::new_at`] at that offset. Word counts and
+    /// the checksum are corrected across the seam, so the merged totals equal
+    /// a single sequential scan of the concatenation.
+    pub fn merge(&mut self, other: &Self) {
+        if other.bytes == 0 {
+            return;
+        }
+        debug_assert_eq!(
+            self.bytes % CHECKSUM_SEGMENT_SIZE as u64, 0,
+            "merge needs a checksum segment boundary"
+        );
+        if self.bytes == 0 {
+            self.first_non_ws = other.first_non_ws;
+        } else if self.in_word && other.first_non_ws {
+            // `other` counted a word start at its first byte that is really a
+            // continuation of the word `self` ended in.
+            self.words -= 1;
+        }
+        self.bytes += other.bytes;
+        self.lines += other.lines;
+        self.words += other.words;
+        self.in_word = other.in_word;
+        self.hasher.merge(&other.hasher);
     }
 
     /// Finish the accumulator and return the totals.
@@ -282,6 +340,51 @@ mod tests {
         for chunk_size in [1, 2, 3, 7, 8, 63, 64, 65, 127, 128, 999] {
             assert_eq!(scan(&data, chunk_size), whole, "chunk size {chunk_size}");
         }
+    }
+
+    #[test]
+    fn merged_accumulators_match_a_sequential_scan() {
+        let data: Vec<u8> = (0..(CHECKSUM_SEGMENT_SIZE * 2 + 17) as u32)
+            .map(|i| match i % 11 {
+                0 => b'\n',
+                1 => b' ',
+                _ => b'a' + (i % 26) as u8,
+            })
+            .collect();
+        let whole = scan(&data, 777);
+
+        let split = CHECKSUM_SEGMENT_SIZE;
+        let mut first = Accumulator::new();
+        first.update(&data[..split]);
+        let mut second = Accumulator::new_at(split as u64);
+        second.update(&data[split..]);
+        first.merge(&second);
+        assert_eq!(first.finish(), whole);
+    }
+
+    #[test]
+    fn merge_corrects_word_counts_at_the_seam() {
+        let mut data = vec![b'a'; CHECKSUM_SEGMENT_SIZE + 8];
+
+        // A word running straight through the seam is counted once.
+        let whole = scan(&data, 333);
+        let mut first = Accumulator::new();
+        first.update(&data[..CHECKSUM_SEGMENT_SIZE]);
+        let mut second = Accumulator::new_at(CHECKSUM_SEGMENT_SIZE as u64);
+        second.update(&data[CHECKSUM_SEGMENT_SIZE..]);
+        first.merge(&second);
+        assert_eq!(first.finish(), whole);
+
+        // Whitespace on both sides of the seam needs no correction either.
+        data[CHECKSUM_SEGMENT_SIZE - 1] = b' ';
+        data[CHECKSUM_SEGMENT_SIZE] = b' ';
+        let whole = scan(&data, 111);
+        let mut first = Accumulator::new();
+        first.update(&data[..CHECKSUM_SEGMENT_SIZE]);
+        let mut second = Accumulator::new_at(CHECKSUM_SEGMENT_SIZE as u64);
+        second.update(&data[CHECKSUM_SEGMENT_SIZE..]);
+        first.merge(&second);
+        assert_eq!(first.finish(), whole);
     }
 
     /// Small deterministic PRNG so the differential test needs no dependency.

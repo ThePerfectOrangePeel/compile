@@ -42,13 +42,15 @@ Rust toolchain (1.80+; the pinned channel is in `rust-toolchain.toml`).
 ## Usage
 
 ```
-compile stats [--json] [FILE]...
+compile stats [--json] [--threads N] [FILE]...
 compile version
 compile help
 ```
 
 - `stats` reads the named files, or standard input when given none or `-`, and prints lines,
   words, bytes and a 64-bit non-cryptographic checksum. `--json` emits one JSON line.
+  `--threads N` scans large inputs on N worker threads (default: the available cores); the
+  output is identical to a single-threaded scan.
 - Exit codes: `0` success, `1` runtime error (e.g. missing file), `2` usage error. A closed
   stdout pipe (`compile ... | head`) is treated as success.
 
@@ -78,6 +80,9 @@ Short version; the full rationale and tuning knobs are in
   data).
 - **I/O**: one 256 KiB buffer per run, reused across inputs; `Interrupted` retried; no per-read
   allocation.
+- **Parallel scan**: inputs past one 2 MiB chunk are split on checksum segment boundaries,
+  scanned by `std::thread::scope` workers, and merged in order — byte-for-byte identical to
+  the single-threaded path (`--threads N`, default all cores).
 - **Startup**: zero dependencies, no runtime, no allocator setup, help and version paths touch
   no files.
 - **Binary size**: release builds strip symbols and abort on panic; CI fails if

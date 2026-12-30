@@ -8,12 +8,14 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use compile::engine::Accumulator;
+use compile::parallel::count_reader_parallel;
 use compile::IO_BUFFER_SIZE;
 
 fn main() {
     let quick = std::env::args().any(|arg| arg == "--quick");
     let total = if quick { 4 << 20 } else { 64 << 20 };
     let runs = if quick { 3 } else { 7 };
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     let data = sample_text(total);
 
     println!(
@@ -31,6 +33,14 @@ fn main() {
     );
     let chunk_label = format!("{} KiB chunks", IO_BUFFER_SIZE / 1024);
     report(&chunk_label, data.len(), buffered);
+
+    let (parallel, parallel_checksum) = time_parallel(&data, threads, runs);
+    assert_eq!(
+        whole_checksum, parallel_checksum,
+        "parallel scan diverged from single update"
+    );
+    let parallel_label = format!("parallel ({threads} threads)");
+    report(&parallel_label, data.len(), parallel);
 }
 
 /// Best-of-`runs` seconds to scan `data` in `chunk_size` pieces, plus the
@@ -54,10 +64,30 @@ fn time_scan(data: &[u8], chunk_size: usize, runs: usize) -> (f64, u64) {
     (best.as_secs_f64(), checksum)
 }
 
+/// Best-of-`runs` seconds to scan `data` through the parallel scanner with
+/// `threads` workers, plus the checksum of the last run.
+fn time_parallel(data: &[u8], threads: usize, runs: usize) -> (f64, u64) {
+    let mut best = Duration::MAX;
+    let mut checksum = 0;
+    for _ in 0..runs {
+        let start = Instant::now();
+        let mut acc = Accumulator::new();
+        let mut reader = black_box(data);
+        count_reader_parallel(&mut reader, threads, &mut acc).expect("parallel scan");
+        let stats = black_box(acc.finish());
+        let elapsed = start.elapsed();
+        checksum = stats.checksum;
+        if elapsed < best {
+            best = elapsed;
+        }
+    }
+    (best.as_secs_f64(), checksum)
+}
+
 fn report(label: &str, bytes: usize, secs: f64) {
     let gib = bytes as f64 / (1024.0 * 1024.0 * 1024.0);
     let throughput = gib / secs.max(f64::MIN_POSITIVE);
-    println!("{label:<16} {throughput:>8.2} GiB/s");
+    println!("{label:<22} {throughput:>8.2} GiB/s");
 }
 
 /// Deterministic, line-structured sample data (outside the timed region).

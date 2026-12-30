@@ -7,6 +7,8 @@
 //! - [`engine`] is the hot path: a streaming statistics accumulator that
 //!   classifies bytes a word at a time.
 //! - [`hash`] is the streaming non-cryptographic checksum the engine feeds.
+//! - [`parallel`] splits large inputs into big chunks scanned on worker
+//!   threads and merges the partial accumulators in order.
 //!
 //! The binary in `src/main.rs` stays tiny: it collects arguments, calls
 //! [`run`], and maps the returned exit code to the process status.
@@ -16,6 +18,7 @@
 pub mod cli;
 pub mod engine;
 pub mod hash;
+pub mod parallel;
 
 use std::ffi::OsString;
 use std::fmt;
@@ -42,7 +45,7 @@ pub const USAGE: &str = "\
 compile — an aggressively optimized Rust application template
 
 USAGE:
-    compile stats [--json] [FILE]...
+    compile stats [--json] [--threads N] [FILE]...
     compile version
     compile help
 
@@ -53,8 +56,9 @@ COMMANDS:
     help       Print this message.
 
 OPTIONS:
-    --json     Emit the result as a single line of JSON.
-    -h, --help Print this message.
+    --json       Emit the result as a single line of JSON.
+    --threads N  Scan large inputs on N worker threads (default: all cores).
+    -h, --help   Print this message.
 ";
 
 /// Errors that end a run with [`EXIT_FAILURE`].
@@ -157,31 +161,56 @@ where
     }
 }
 
+fn default_threads() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+}
+
 fn run_stats(options: &StatsArgs) -> Result<Stats, RunError> {
+    let threads = options.threads.unwrap_or_else(default_threads);
     let mut acc = Accumulator::new();
-    let mut buf = vec![0u8; IO_BUFFER_SIZE];
+    let mut buf = Vec::new();
+    if threads <= 1 {
+        buf.resize(IO_BUFFER_SIZE, 0);
+    }
 
     if options.files.is_empty() {
         let stdin = io::stdin();
         let mut lock = stdin.lock();
-        count_reader(&mut lock, &mut acc, &mut buf).map_err(|source| RunError::io("-", source))?;
+        scan_input(&mut lock, &mut acc, threads, &mut buf)
+            .map_err(|source| RunError::io("-", source))?;
     } else {
         for path in &options.files {
             let display = path.display().to_string();
             if path.as_os_str() == "-" {
                 let stdin = io::stdin();
                 let mut lock = stdin.lock();
-                count_reader(&mut lock, &mut acc, &mut buf)
+                scan_input(&mut lock, &mut acc, threads, &mut buf)
                     .map_err(|source| RunError::io("-", source))?;
             } else {
                 let mut file = File::open(path).map_err(|source| RunError::io(&display, source))?;
-                count_reader(&mut file, &mut acc, &mut buf)
+                scan_input(&mut file, &mut acc, threads, &mut buf)
                     .map_err(|source| RunError::io(&display, source))?;
             }
         }
     }
 
     Ok(acc.finish())
+}
+
+fn scan_input<R>(
+    reader: &mut R,
+    acc: &mut Accumulator,
+    threads: usize,
+    buf: &mut [u8],
+) -> io::Result<()>
+where
+    R: Read + ?Sized,
+{
+    if threads <= 1 {
+        count_reader(reader, acc, buf)
+    } else {
+        parallel::count_reader_parallel(reader, threads, acc)
+    }
 }
 
 fn print_stats(stats: &Stats, json: bool, out: &mut dyn Write) -> io::Result<()> {

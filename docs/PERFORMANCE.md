@@ -87,7 +87,23 @@ If you later need more, the next step is explicit `std::arch` SIMD (SSE2/AVX2/NE
 runtime feature detection) or the `memchr` crate for newline scanning; both are worth it only
 after the benchmark shows the engine is the bottleneck rather than I/O.
 
-## 3. I/O and startup (`src/lib.rs`, `src/main.rs`)
+## 3. Parallel scanning (`src/parallel.rs`)
+
+- Inputs are read in 2 MiB chunks (`PARALLEL_CHUNK_SIZE`) and scanned on worker threads spawned
+  with `std::thread::scope`; the reading thread merges the partial accumulators in input order,
+  so the totals equal the single-threaded scan byte for byte. `--threads N` selects the worker
+  count (default: `available_parallelism`, falling back to 1); `--threads 1` uses the plain
+  single-threaded reader.
+- Chunk boundaries are multiples of the 16 KiB checksum segment size, so each chunk starts at a
+  segment boundary (`Accumulator::new_at`) and its partial checksum merges without re-reading
+  any data. When an input continues a previous one, the bytes before the next segment boundary
+  are scanned on the calling thread first.
+- Inputs smaller than one chunk are scanned on the calling thread and never spawn workers, and
+  chunk buffers are recycled between workers, so steady-state scanning allocates nothing.
+- Word counts are corrected at a seam in `Accumulator::merge`: a word continuing across the
+  seam is counted once.
+
+## 4. I/O and startup (`src/lib.rs`, `src/main.rs`)
 
 - One 256 KiB heap buffer per run, reused across every input; reads go straight from the OS into
   it. Large enough to amortize syscalls, small enough for L2 cache.
@@ -96,20 +112,24 @@ after the benchmark shows the engine is the bottleneck rather than I/O.
 - Startup does no file access until `stats` opens its inputs, and argument parsing allocates only
   for the file operands. Help/version never touch the filesystem.
 
-## 4. Checksum (`src/hash.rs`)
+## 5. Checksum (`src/hash.rs`)
 
-FxHash-style rotate-xor-multiply on 64-bit little-endian words, with an internal 8-byte carry
-buffer so arbitrary chunking yields the same digest, and a splitmix64 finalizer for avalanche. It
-is deterministic across platforms, not cryptographic — swap in `xxhash-rust` or `blake3` if you
-need speed-with-security or real integrity.
+FxHash-style rotate-xor-multiply on 64-bit little-endian words. The stream is cut into fixed
+16 KiB segments; each segment's state is weighted by its index, summed, and the sum goes through
+a splitmix64 avalanche. Segment boundaries depend only on the byte offset from the start of the
+stream, so streaming, chunked reads and parallel scans all produce the same digest, and a
+hasher positioned at a segment boundary (`FastHasher::new_at`) can be merged into the one
+before it. It is deterministic across platforms, not cryptographic — swap in `xxhash-rust` or
+`blake3` if you need speed-with-security or real integrity.
 
-## 5. Measurement
+## 6. Measurement
 
 - `cargo bench` runs `benches/throughput.rs`: deterministic line-structured sample data
   (generated outside the timed region), best-of-7 (`--quick`: 4 MiB, best-of-3), `black_box`
   around inputs and results so nothing is optimized away. It prints the sample size and run
-  count, reports GiB/s for a single in-memory update and for `IO_BUFFER_SIZE` (256 KiB) chunks,
-  and asserts both scans return the same checksum — the number to compare against any change.
+  count and reports GiB/s for a single in-memory update, for `IO_BUFFER_SIZE` (256 KiB) chunks,
+  and for the parallel scanner on all available cores — the parallel line is the one that shows
+  what `--threads` buys. All three must return the same checksum.
 - `cargo xtask size` (and the CI `size` job) fails if the stripped release binary exceeds the
   budget (1024 KiB by default).
 - For real profiling: `perf record -g target/release/compile ...` with the `bench` profile's line

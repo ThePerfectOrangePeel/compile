@@ -186,3 +186,67 @@ fn version_prints_the_package_version() {
         format!("compile {}", env!("CARGO_PKG_VERSION"))
     );
 }
+
+#[test]
+fn threads_flag_validation() {
+    let cases: [&[&str]; 3] = [
+        &["stats", "--threads", "0"],
+        &["stats", "--threads", "abc"],
+        &["stats", "--threads", "-1"],
+    ];
+    for args in cases {
+        let (code, _stdout, stderr) = run(args, b"");
+        assert_eq!(code, 2, "args {args:?} stderr: {stderr}");
+        assert!(
+            stderr.contains("--threads"),
+            "args {args:?} stderr: {stderr}"
+        );
+    }
+    let (code, _stdout, stderr) = run(&["stats", "--threads"], b"");
+    assert_eq!(code, 2);
+    assert!(stderr.contains("needs a value"), "stderr: {stderr}");
+}
+
+#[test]
+fn threads_work_on_standard_input() {
+    let input = b"hello threaded world\nsecond line\n";
+    let single = run(&["stats", "--json", "--threads", "1"], input);
+    let parallel = run(&["stats", "--json", "--threads", "3"], input);
+    assert_eq!(single.0, 0, "stderr: {}", single.2);
+    assert_eq!(parallel.0, 0, "stderr: {}", parallel.2);
+    assert_eq!(parallel.1, single.1);
+    let expected = format!(
+        "{{\"bytes\":33,\"lines\":2,\"words\":5,\"checksum\":\"{}\"}}\n",
+        checksum(input)
+    );
+    assert_eq!(single.1, expected);
+}
+
+#[test]
+fn threads_flag_changes_nothing_about_the_result() {
+    let path = temp_path("threads");
+    let phrase = b"parallel scan test line\n";
+    let mut data = Vec::with_capacity(5 * 1024 * 1024 + phrase.len());
+    while data.len() < 5 * 1024 * 1024 {
+        data.extend_from_slice(phrase);
+    }
+    std::fs::write(&path, &data).expect("write large temp file");
+
+    let file = path.to_str().expect("utf-8 temp path");
+    let single = run(&["stats", "--json", "--threads", "1", file], b"");
+    let parallel = run(&["stats", "--json", "--threads", "4", file], b"");
+    let _ = std::fs::remove_file(&path);
+
+    assert_eq!(single.0, 0, "stderr: {}", single.2);
+    assert_eq!(parallel.0, 0, "stderr: {}", parallel.2);
+    assert_eq!(parallel.1, single.1);
+
+    let mut acc = compile::engine::Accumulator::new();
+    acc.update(&data);
+    let stats = acc.finish();
+    let expected = format!(
+        "{{\"bytes\":{},\"lines\":{},\"words\":{},\"checksum\":\"{:016x}\"}}\n",
+        stats.bytes, stats.lines, stats.words, stats.checksum
+    );
+    assert_eq!(single.1, expected);
+}
