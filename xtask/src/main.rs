@@ -99,7 +99,7 @@ fn check() -> ExitCode {
         match command.status() {
             Ok(status) if status.success() => {}
             Ok(status) => {
-                eprintln!("xtask: `{name}` failed with {status}");
+                eprintln!("xtask: `{}` failed with {status}", step.name);
                 return ExitCode::FAILURE;
             }
             Err(error) => {
