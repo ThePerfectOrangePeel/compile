@@ -40,7 +40,7 @@ jobs:
         run: cargo test --workspace --locked
       - name: Install aarch64 cross linker
         if: matrix.target == 'aarch64-unknown-linux-musl'
-        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+        run: sudo timeout 300 apt-get update && sudo timeout 300 apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu
       - run: cargo build --release --locked --target ${{ matrix.target }}
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64-linux-gnu-gcc
