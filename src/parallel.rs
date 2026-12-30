@@ -64,7 +64,7 @@ where
 {
     debug_assert!(chunk_size > 0 && chunk_size % CHECKSUM_SEGMENT_SIZE == 0);
     align_to_segment(reader, acc)?;
-    let base = acc.bytes;
+    let base = acc.bytes();
 
     // Read the first chunk on the calling thread: inputs that end inside it
     // finish right here, without spawning workers.
@@ -83,20 +83,18 @@ where
         for _ in 0..threads {
             let work_rx = &work_rx;
             let result_tx = result_tx.clone();
-            scope.spawn(move || {
-                loop {
-                    let chunk = work_rx.lock().expect("work receiver poisoned").recv();
-                    let Ok(chunk) = chunk else { break };
-                    let mut partial = Accumulator::new_at(chunk.offset);
-                    partial.update(&chunk.data);
-                    let partial = Partial {
-                        seq: chunk.seq,
-                        acc: partial,
-                        buf: chunk.data,
-                    };
-                    if result_tx.send(partial).is_err() {
-                        break;
-                    }
+            scope.spawn(move || loop {
+                let chunk = work_rx.lock().expect("work receiver poisoned").recv();
+                let Ok(chunk) = chunk else { break };
+                let mut partial = Accumulator::new_at(chunk.offset);
+                partial.update(&chunk.data);
+                let partial = Partial {
+                    seq: chunk.seq,
+                    acc: partial,
+                    buf: chunk.data,
+                };
+                if result_tx.send(partial).is_err() {
+                    break;
                 }
             });
         }
@@ -202,7 +200,7 @@ fn align_to_segment<R>(reader: &mut R, acc: &mut Accumulator) -> io::Result<()>
 where
     R: Read + ?Sized,
 {
-    let offset = acc.bytes % CHECKSUM_SEGMENT_SIZE as u64;
+    let offset = acc.bytes() % CHECKSUM_SEGMENT_SIZE as u64;
     if offset == 0 {
         return Ok(());
     }

@@ -138,6 +138,11 @@ impl Accumulator {
         }
     }
 
+    /// Total bytes absorbed so far.
+    pub const fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
     /// Absorb one chunk of bytes.
     ///
     /// Chunk boundaries never change the result: the same byte stream yields
@@ -227,7 +232,8 @@ impl Accumulator {
             return;
         }
         debug_assert_eq!(
-            self.bytes % CHECKSUM_SEGMENT_SIZE as u64, 0,
+            self.bytes % CHECKSUM_SEGMENT_SIZE as u64,
+            0,
             "merge needs a checksum segment boundary"
         );
         if self.bytes == 0 {
