@@ -1,0 +1,10 @@
+[alias]
+b = "build"
+r = "run --release"
+t = "test --workspace --all-targets"
+c = "clippy --workspace --all-targets -- -D warnings"
+f = "fmt --all -- --check"
+xt = "run --package xtask --"
+
+[net]
+retry = 3

@@ -1,0 +1,11 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT"
+description = "Repository automation tasks for the compile template."
+publish = false
+
+[lints]
+workspace = true

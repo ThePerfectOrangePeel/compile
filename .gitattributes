@@ -1,0 +1,5 @@
+# Normalize to LF in the repository; checkouts stay LF on every platform.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary

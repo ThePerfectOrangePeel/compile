@@ -1,0 +1,70 @@
+//! Measures the engine's scan throughput without a benchmark framework, so
+//! the template keeps zero dependencies.
+//!
+//! Run `cargo bench --bench throughput` for the full run, or add `-- --quick`
+//! for a fast smoke run.
+
+use std::hint::black_box;
+use std::time::{Duration, Instant};
+
+use compile::engine::Accumulator;
+use compile::IO_BUFFER_SIZE;
+
+fn main() {
+    let quick = std::env::args().any(|arg| arg == "--quick");
+    let total = if quick { 4 << 20 } else { 64 << 20 };
+    let runs = if quick { 3 } else { 7 };
+    let data = sample_text(total);
+
+    let whole = time_scan(&data, data.len(), runs);
+    report("single update", data.len(), whole);
+
+    let buffered = time_scan(&data, IO_BUFFER_SIZE, runs);
+    report("256 KiB chunks", data.len(), buffered);
+}
+
+/// Best-of-`runs` seconds to scan `data` in `chunk_size` pieces.
+fn time_scan(data: &[u8], chunk_size: usize, runs: usize) -> f64 {
+    let mut best = Duration::MAX;
+    for _ in 0..runs {
+        let start = Instant::now();
+        let mut acc = Accumulator::new();
+        for chunk in data.chunks(chunk_size) {
+            acc.update(black_box(chunk));
+        }
+        black_box(acc.finish());
+        let elapsed = start.elapsed();
+        if elapsed < best {
+            best = elapsed;
+        }
+    }
+    best.as_secs_f64()
+}
+
+fn report(label: &str, bytes: usize, secs: f64) {
+    let gib = bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+    let throughput = gib / secs.max(f64::MIN_POSITIVE);
+    println!("{label:<16} {throughput:>8.2} GiB/s");
+}
+
+/// Deterministic, line-structured sample data (outside the timed region).
+fn sample_text(bytes: usize) -> Vec<u8> {
+    const WORDS: [&[u8]; 8] =
+        [b"the", b"quick", b"brown", b"fox", b"jumps", b"over", b"lazy", b"dog"];
+    let mut out = Vec::with_capacity(bytes + 32);
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    while out.len() < bytes {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let word = WORDS[(state % WORDS.len() as u64) as usize];
+        out.extend_from_slice(word);
+        if state & 0x0f == 0 {
+            out.push(b'\n');
+        } else {
+            out.push(b' ');
+        }
+    }
+    out.truncate(bytes);
+    out
+}
