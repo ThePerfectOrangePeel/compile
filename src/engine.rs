@@ -8,7 +8,7 @@
 //! byte-by-byte reference in the tests: split the input into any chunks you
 //! like and the totals do not change.
 
-use crate::hash::{CHECKSUM_SEGMENT_SIZE, FastHasher};
+use crate::hash::{FastHasher, CHECKSUM_SEGMENT_SIZE};
 
 /// Bytes processed per SWAR block.
 const BLOCK_SIZE: usize = 64;
