@@ -19,3 +19,5 @@ path = "fuzz_targets/engine.rs"
 test = false
 doc = false
 bench = false
+
+[workspace]

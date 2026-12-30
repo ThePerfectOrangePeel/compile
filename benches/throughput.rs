@@ -26,8 +26,7 @@ fn main() {
 
     let (buffered, buffered_checksum) = time_scan(&data, IO_BUFFER_SIZE, runs);
     assert_eq!(
-        whole_checksum,
-        buffered_checksum,
+        whole_checksum, buffered_checksum,
         "chunked scan diverged from single update"
     );
     let chunk_label = format!("{} KiB chunks", IO_BUFFER_SIZE / 1024);
