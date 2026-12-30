@@ -18,7 +18,8 @@ changes honestly.
 | `overflow-checks` | `false` | Matches the release default, stated explicitly. |
 
 Dev profile: `opt-level = 1` with line-tables-only debug info keeps rebuilds fast while running
-at a usable speed; dependencies compile at `opt-level = 2`.
+at a usable speed; the `[profile.dev.package."*"]` entry compiles dependencies (once you add
+any) at `opt-level = 2`.
 
 Bench profile: inherits release but keeps line tables (`debug = 1`, `strip = "none"`) so
 profilers can attribute samples.
@@ -30,14 +31,20 @@ profilers can attribute samples.
   benchmarks or self-hosted deployments.
 - **PGO** (profile-guided optimization), typically 10–20% on branchy scanners:
   ```sh
-  cargo build --release --target-dir target/pgo -- -Cprofile-generate=/tmp/pgo-data
+  LLVM_PROFDATA="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-profdata"
+
+  RUSTFLAGS="-Cprofile-generate=/tmp/pgo-data" cargo build --release --target-dir target/pgo
   # run representative workloads, e.g.:
   target/pgo/release/compile stats big-input.txt
-  llvm-profdata merge -o /tmp/pgo-data/merged.profdata /tmp/pgo-data
+  "$LLVM_PROFDATA" merge -o /tmp/pgo-data/merged.profdata /tmp/pgo-data
   RUSTFLAGS="-Cprofile-use=/tmp/pgo-data/merged.profdata -Cllvm-args=-pgo-warn-missing-function" \
       cargo build --release
   ```
-  (`llvm-profdata` comes from the `llvm-tools-preview` rustup component.)
+  `llvm-profdata` ships in the `llvm-tools-preview` rustup component but is not put on
+  `PATH`; the snippet locates it inside the active toolchain's sysroot. Merge the profile and
+  apply `-Cprofile-use` with the same toolchain, since the profile format is LLVM-version
+  specific. `RUSTFLAGS` is used instead of trailing `--` arguments because `cargo build`
+  accepts no rustc flags of its own.
 - **BOLT** (post-link optimization on Linux): `llvm-bolt target/release/compile -o compile.bolt
   -data=perf.fdata -reorder-blocks=ext-tsp -reorder-functions=hfsort`.
 - **Alternate allocator**: the demo app allocates one 256 KiB buffer and a small `Vec<OsString>`
@@ -67,7 +74,11 @@ SWAR (SIMD within a register) over 64-byte blocks, without `unsafe` or architect
    positions in the block; one `count_ones()` counts them. The carry is the previous byte's
    state, so chunk boundaries never change the result.
 5. **Newlines**: counted directly from the per-word zero-byte masks.
-6. **Tail**: a 256-entry lookup table handles the last `< 64` bytes.
+6. **Fused hashing**: every 8-byte word is mixed into the checksum inside the same loop, so
+   the data is read once. A short misaligned prefix (at most seven bytes, to finish the word
+   carried from the previous chunk) and the final `< 8` bytes take a scalar path.
+7. **Tail**: full leftover 8-byte words reuse the fused word logic on an 8-bit mask; the last
+   `< 8` bytes use a 256-entry lookup table.
 
 The differential test and the fuzz target assert that any chunking of the same bytes produces
 identical totals, which is the property parallel and buffered processing rely on.
@@ -96,8 +107,9 @@ need speed-with-security or real integrity.
 
 - `cargo bench` runs `benches/throughput.rs`: deterministic line-structured sample data
   (generated outside the timed region), best-of-7 (`--quick`: 4 MiB, best-of-3), `black_box`
-  around inputs and results so nothing is optimized away. It reports GiB/s for a single in-memory
-  update and for 256 KiB chunks — the number to compare against any change.
+  around inputs and results so nothing is optimized away. It prints the sample size and run
+  count, reports GiB/s for a single in-memory update and for `IO_BUFFER_SIZE` (256 KiB) chunks,
+  and asserts both scans return the same checksum — the number to compare against any change.
 - `cargo xtask size` (and the CI `size` job) fails if the stripped release binary exceeds the
   budget (1024 KiB by default).
 - For real profiling: `perf record -g target/release/compile ...` with the `bench` profile's line

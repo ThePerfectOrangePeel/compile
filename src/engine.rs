@@ -2,9 +2,11 @@
 //!
 //! [`Accumulator::update`] classifies 64 bytes at a time with SWAR
 //! ("SIMD within a register") arithmetic, so the per-byte cost stays tiny
-//! without `unsafe` and without architecture-specific intrinsics. The result
-//! is identical to the byte-by-byte reference in the tests: split the input
-//! into any chunks you like and the totals do not change.
+//! without `unsafe` and without architecture-specific intrinsics. Hashing is
+//! fused into the same word loop: each 8-byte word is loaded once and fed to
+//! both the classifiers and [`FastHasher`]. The result is identical to the
+//! byte-by-byte reference in the tests: split the input into any chunks you
+//! like and the totals do not change.
 
 use crate::hash::FastHasher;
 
@@ -31,6 +33,23 @@ const WHITESPACE: [bool; 256] = {
     }
     table
 };
+
+/// Scan `bytes` one at a time, updating the running totals.
+#[inline]
+fn scan_scalar(lines: &mut u64, words: &mut u64, in_word: &mut bool, bytes: &[u8]) {
+    for &byte in bytes {
+        let ws = WHITESPACE[usize::from(byte)];
+        if ws {
+            *in_word = false;
+        } else if !*in_word {
+            *in_word = true;
+            *words += 1;
+        }
+        if byte == b'\n' {
+            *lines += 1;
+        }
+    }
+}
 
 /// High bit of each byte in `word` that is zero. Exact: no false positives.
 #[inline]
@@ -99,22 +118,35 @@ impl Accumulator {
     /// Absorb one chunk of bytes.
     ///
     /// Chunk boundaries never change the result: the same byte stream yields
-    /// the same totals regardless of how it is split.
+    /// the same totals regardless of how it is split. Scanning and hashing
+    /// share one pass: every 8-byte word is loaded once and fed to both.
     pub fn update(&mut self, chunk: &[u8]) {
         self.bytes += chunk.len() as u64;
-        self.hasher.write(chunk);
 
         let mut lines = 0u64;
         let mut words = 0u64;
         let mut in_word = self.in_word;
+        let mut rest = chunk;
 
-        let mut blocks = chunk.chunks_exact(BLOCK_SIZE);
+        // Finish the hash word carried over from the previous chunk first.
+        // Those few bytes (at most seven) go through the scalar scan as well,
+        // so everything after them is 8-byte aligned for both scan and hash.
+        let pending = self.hasher.pending_len();
+        if pending != 0 {
+            let take = (8 - pending).min(rest.len());
+            self.hasher.write(&rest[..take]);
+            scan_scalar(&mut lines, &mut words, &mut in_word, &rest[..take]);
+            rest = &rest[take..];
+        }
+
+        let mut blocks = rest.chunks_exact(BLOCK_SIZE);
         for block in &mut blocks {
             // One u64 whitespace mask covering all 64 bytes; bit i belongs to
             // byte i of the block.
             let mut ws_mask = 0u64;
             for (i, word) in block.chunks_exact(8).enumerate() {
                 let word = u64::from_le_bytes(word.try_into().expect("8-byte word"));
+                self.hasher.mix_word(word);
                 ws_mask |= u64::from(gather_high_bits(whitespace_mask(word))) << (i * 8);
                 lines += u64::from(zero_byte_mask(word ^ NEWLINE_WORD).count_ones());
             }
@@ -127,17 +159,26 @@ impl Accumulator {
             in_word = (non_ws >> 63) != 0;
         }
 
-        for &byte in blocks.remainder() {
-            let ws = WHITESPACE[usize::from(byte)];
-            if ws {
-                in_word = false;
-            } else if !in_word {
-                in_word = true;
-                words += 1;
-            }
-            if byte == b'\n' {
-                lines += 1;
-            }
+        // Full words left after the last whole block get the same fused
+        // treatment on an 8-bit mask.
+        let mut word_iter = blocks.remainder().chunks_exact(8);
+        for word in &mut word_iter {
+            let word = u64::from_le_bytes(word.try_into().expect("8-byte word"));
+            self.hasher.mix_word(word);
+            let ws = u64::from(gather_high_bits(whitespace_mask(word)));
+            let non_ws = !ws & 0xFF;
+            let prev = ((non_ws << 1) | u64::from(in_word)) & 0xFF;
+            words += u64::from((non_ws & !prev).count_ones());
+            in_word = (non_ws >> 7) != 0;
+            lines += u64::from(zero_byte_mask(word ^ NEWLINE_WORD).count_ones());
+        }
+        let tail = word_iter.remainder();
+
+        // Final short tail: scalar scan and buffered inside the hasher for the
+        // next chunk (or finish()).
+        if !tail.is_empty() {
+            scan_scalar(&mut lines, &mut words, &mut in_word, tail);
+            self.hasher.write(tail);
         }
 
         self.lines += lines;

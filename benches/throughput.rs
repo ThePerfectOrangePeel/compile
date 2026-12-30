@@ -16,29 +16,43 @@ fn main() {
     let runs = if quick { 3 } else { 7 };
     let data = sample_text(total);
 
-    let whole = time_scan(&data, data.len(), runs);
+    println!(
+        "sample {} MiB, best of {runs} runs, quick={quick}",
+        total >> 20
+    );
+
+    let (whole, whole_checksum) = time_scan(&data, data.len(), runs);
     report("single update", data.len(), whole);
 
-    let buffered = time_scan(&data, IO_BUFFER_SIZE, runs);
-    report("256 KiB chunks", data.len(), buffered);
+    let (buffered, buffered_checksum) = time_scan(&data, IO_BUFFER_SIZE, runs);
+    assert_eq!(
+        whole_checksum,
+        buffered_checksum,
+        "chunked scan diverged from single update"
+    );
+    let chunk_label = format!("{} KiB chunks", IO_BUFFER_SIZE / 1024);
+    report(&chunk_label, data.len(), buffered);
 }
 
-/// Best-of-`runs` seconds to scan `data` in `chunk_size` pieces.
-fn time_scan(data: &[u8], chunk_size: usize, runs: usize) -> f64 {
+/// Best-of-`runs` seconds to scan `data` in `chunk_size` pieces, plus the
+/// checksum of the last run.
+fn time_scan(data: &[u8], chunk_size: usize, runs: usize) -> (f64, u64) {
     let mut best = Duration::MAX;
+    let mut checksum = 0;
     for _ in 0..runs {
         let start = Instant::now();
         let mut acc = Accumulator::new();
         for chunk in data.chunks(chunk_size) {
             acc.update(black_box(chunk));
         }
-        black_box(acc.finish());
+        let stats = black_box(acc.finish());
         let elapsed = start.elapsed();
+        checksum = stats.checksum;
         if elapsed < best {
             best = elapsed;
         }
     }
-    best.as_secs_f64()
+    (best.as_secs_f64(), checksum)
 }
 
 fn report(label: &str, bytes: usize, secs: f64) {

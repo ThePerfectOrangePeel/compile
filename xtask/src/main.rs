@@ -71,6 +71,7 @@ fn check() -> ExitCode {
                 "--workspace",
                 "--all-targets",
                 "--all-features",
+                "--locked",
                 "--",
                 "-D",
                 "warnings",
@@ -79,12 +80,18 @@ fn check() -> ExitCode {
         },
         Step {
             name: "test",
-            args: &["test", "--workspace", "--all-targets"],
+            args: &["test", "--workspace", "--locked"],
             envs: &[],
         },
         Step {
             name: "doc",
-            args: &["doc", "--workspace", "--no-deps", "--all-features"],
+            args: &[
+                "doc",
+                "--workspace",
+                "--no-deps",
+                "--all-features",
+                "--locked",
+            ],
             envs: DOC_ENV,
         },
     ];
@@ -162,9 +169,11 @@ fn size(args: &[String]) -> ExitCode {
 
 fn bench(args: &[String]) -> ExitCode {
     let mut command = Command::new("cargo");
-    command.args(["bench", "--bench", "throughput"]);
-    if !args.is_empty() {
-        command.arg("--").args(args);
+    command.args(["bench", "--bench", "throughput", "--"]);
+    for arg in args {
+        if arg != "--" {
+            command.arg(arg);
+        }
     }
     match command.status() {
         Ok(status) if status.success() => ExitCode::SUCCESS,

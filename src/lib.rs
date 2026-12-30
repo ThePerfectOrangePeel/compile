@@ -101,28 +101,18 @@ impl std::error::Error for RunError {
 /// testable in-process.
 pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     match cli::parse(args) {
-        Ok(Command::Help) => {
-            let _ = out.write_all(USAGE.as_bytes());
-            EXIT_OK
-        }
+        Ok(Command::Help) => report_output(out.write_all(USAGE.as_bytes()), err),
         Ok(Command::Version) => {
-            let _ = writeln!(
+            let result = writeln!(
                 out,
                 "{} {}",
                 env!("CARGO_PKG_NAME"),
                 env!("CARGO_PKG_VERSION")
             );
-            EXIT_OK
+            report_output(result, err)
         }
         Ok(Command::Stats(options)) => match run_stats(&options) {
-            Ok(stats) => match print_stats(&stats, options.json, out) {
-                Ok(()) => EXIT_OK,
-                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => EXIT_OK,
-                Err(error) => {
-                    let _ = writeln!(err, "error: {error}");
-                    EXIT_FAILURE
-                }
-            },
+            Ok(stats) => report_output(print_stats(&stats, options.json, out), err),
             Err(error) => {
                 let _ = writeln!(err, "error: {error}");
                 EXIT_FAILURE
@@ -132,6 +122,19 @@ pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             let _ = writeln!(err, "error: {error}\n");
             let _ = err.write_all(USAGE.as_bytes());
             EXIT_USAGE
+        }
+    }
+}
+
+/// Map a write result to an exit code: a closed pipe is success, any other
+/// write error is reported on `err` and fails the run.
+fn report_output(result: io::Result<()>, err: &mut dyn Write) -> u8 {
+    match result {
+        Ok(()) => EXIT_OK,
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => EXIT_OK,
+        Err(error) => {
+            let _ = writeln!(err, "error: {error}");
+            EXIT_FAILURE
         }
     }
 }

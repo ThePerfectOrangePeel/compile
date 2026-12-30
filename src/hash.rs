@@ -32,6 +32,21 @@ impl FastHasher {
         self.state = (self.state.rotate_left(5) ^ word).wrapping_mul(SEED);
     }
 
+    /// Number of bytes buffered from the previous write (0 to 7).
+    pub(crate) fn pending_len(&self) -> usize {
+        self.buf_len
+    }
+
+    /// Mix one full 8-byte word given in little-endian byte order.
+    ///
+    /// Only valid while [`FastHasher::pending_len`] is zero, i.e. the bytes
+    /// absorbed so far form a whole number of words.
+    #[inline]
+    pub(crate) fn mix_word(&mut self, word: u64) {
+        debug_assert_eq!(self.buf_len, 0, "mix_word needs a word-aligned stream");
+        self.mix(word);
+    }
+
     /// Absorb bytes. Any chunking yields the same digest.
     pub fn write(&mut self, mut bytes: &[u8]) {
         if self.buf_len > 0 {

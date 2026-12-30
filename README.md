@@ -21,7 +21,7 @@ concrete outputs — see [`docs/SWARM.md`](docs/SWARM.md).
 | 4 | Build profiles, workspace lints, cargo aliases | `Cargo.toml`, `.cargo/config.toml`, `rust-toolchain.toml` |
 | 5 | Tests: unit, differential, end-to-end, Miri, fuzz harness | `src/*.rs` tests, `tests/cli.rs`, `fuzz/` |
 | 6 | Framework-free throughput benchmark + `xtask bench` | `benches/throughput.rs`, `xtask/` |
-| 7 | CI: lint, 3-OS matrix, MSRV, Miri, bench smoke, size budget, cross, deny | `.github/workflows/ci.yml` |
+| 7 | CI: lint, 3-OS matrix, MSRV, Miri, bench smoke, size budget, cross, fuzz build, docker build, deny | `.github/workflows/ci.yml` |
 | 8 | Supply-chain policy and update automation | `deny.toml`, `.github/dependabot.yml` |
 | 9 | Container and release distribution | `Dockerfile`, `.github/workflows/release.yml` |
 | 10 | Docs and developer experience | `README.md`, `docs/`, `rustfmt.toml`, `clippy.toml`, `.editorconfig` |
@@ -74,7 +74,8 @@ Short version; the full rationale and tuning knobs are in
   symbols stripped, no incremental state.
 - **Hot path**: 64-byte SWAR blocks (no `unsafe`, no target intrinsics), a single `u64`
   whitespace mask per block, word starts counted as bit transitions, exact zero-byte masks for
-  `\n`, 8-byte word-at-a-time hashing.
+  `\n`, and 8-byte word-at-a-time hashing fused into the same scan loop (one pass over the
+  data).
 - **I/O**: one 256 KiB buffer per run, reused across inputs; `Interrupted` retried; no per-read
   allocation.
 - **Startup**: zero dependencies, no runtime, no allocator setup, help and version paths touch
