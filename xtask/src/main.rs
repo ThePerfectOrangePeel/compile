@@ -51,12 +51,22 @@ COMMANDS:
     help     Print this message.
 ";
 
+struct Step<'a> {
+    name: &'a str,
+    args: &'a [&'a str],
+    envs: &'a [(&'a str, &'a str)],
+}
+
 fn check() -> ExitCode {
-    let steps: &[(&str, &[&str], &[(&str, &str)])] = &[
-        ("format", &["fmt", "--all", "--", "--check"], &[]),
-        (
-            "clippy",
-            &[
+    let steps = [
+        Step {
+            name: "format",
+            args: &["fmt", "--all", "--", "--check"],
+            envs: &[],
+        },
+        Step {
+            name: "clippy",
+            args: &[
                 "clippy",
                 "--workspace",
                 "--all-targets",
@@ -65,21 +75,25 @@ fn check() -> ExitCode {
                 "-D",
                 "warnings",
             ],
-            &[],
-        ),
-        ("test", &["test", "--workspace", "--all-targets"], &[]),
-        (
-            "doc",
-            &["doc", "--workspace", "--no-deps", "--all-features"],
-            DOC_ENV,
-        ),
+            envs: &[],
+        },
+        Step {
+            name: "test",
+            args: &["test", "--workspace", "--all-targets"],
+            envs: &[],
+        },
+        Step {
+            name: "doc",
+            args: &["doc", "--workspace", "--no-deps", "--all-features"],
+            envs: DOC_ENV,
+        },
     ];
 
-    for (name, args, envs) in steps {
-        println!("==> {name}: cargo {}", args.join(" "));
+    for step in &steps {
+        println!("==> {}: cargo {}", step.name, step.args.join(" "));
         let mut command = Command::new("cargo");
-        command.args(*args);
-        for (key, value) in *envs {
+        command.args(step.args);
+        for (key, value) in step.envs {
             command.env(key, value);
         }
         match command.status() {
